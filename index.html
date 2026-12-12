@@ -1,0 +1,412 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+<title>Portfolio Optimizer — Efficient Frontier</title>
+<style>
+  :root{
+    --bg:#0b0f14; --panel:#131a22; --panel2:#0e141b; --ink:#e9eff5; --muted:#8696a7;
+    --line:#223040; --accent:#43e0c0; --accent2:#5b8cff; --gold:#ffcc66; --bad:#ff6b7a;
+    --grid:#1a2531;
+  }
+  *{box-sizing:border-box}
+  body{margin:0;background:radial-gradient(1100px 500px at 15% -10%,#15222b 0%,var(--bg) 55%);
+    color:var(--ink);font:15px/1.5 -apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,Helvetica,Arial,sans-serif}
+  .wrap{max-width:1220px;margin:0 auto;padding:28px 22px 60px}
+  header h1{font-size:26px;margin:0;letter-spacing:-.5px}
+  header h1 span{color:var(--accent)}
+  .sub{color:var(--muted);font-size:13px;margin-top:4px}
+  .grid{display:grid;grid-template-columns:1fr 390px;gap:18px;margin-top:20px}
+  @media(max-width:960px){.grid{grid-template-columns:1fr}}
+  .panel{background:linear-gradient(180deg,var(--panel),var(--panel2));border:1px solid var(--line);
+    border-radius:14px;padding:18px}
+  .panel h2{font-size:13px;text-transform:uppercase;letter-spacing:.8px;color:var(--muted);margin:0 0 12px;
+    display:flex;justify-content:space-between;align-items:center}
+  canvas{width:100%;display:block}
+  table{width:100%;border-collapse:collapse;font-size:13.5px}
+  th,td{text-align:right;padding:6px 7px}
+  th:first-child,td:first-child{text-align:left}
+  th{color:var(--muted);font-weight:600;font-size:11px;text-transform:uppercase;letter-spacing:.5px;border-bottom:1px solid var(--line)}
+  td{border-bottom:1px solid var(--grid)}
+  input.num{width:64px;background:var(--panel2);border:1px solid var(--line);color:var(--ink);
+    border-radius:7px;padding:5px 7px;font:inherit;text-align:right}
+  input.num:focus{outline:none;border-color:var(--accent)}
+  input.nm{width:90px;background:transparent;border:1px solid transparent;color:var(--ink);
+    border-radius:7px;padding:5px 6px;font:inherit}
+  input.nm:focus{outline:none;border-color:var(--accent);background:var(--panel2)}
+  .swatch{width:10px;height:10px;border-radius:3px;display:inline-block;margin-right:7px;vertical-align:middle}
+  button{font:inherit;cursor:pointer;border-radius:9px;border:1px solid var(--line);
+    background:var(--panel2);color:var(--ink);padding:8px 12px;transition:.15s}
+  button:hover{border-color:var(--accent)}
+  .x{color:var(--muted);border:none;background:none;padding:2px 6px;font-size:16px;cursor:pointer}
+  .x:hover{color:var(--bad)}
+  .toolbar{display:flex;gap:10px;margin-top:12px;flex-wrap:wrap}
+  .kpis{display:grid;grid-template-columns:1fr 1fr;gap:12px;margin-top:4px}
+  .kpi{background:var(--panel2);border:1px solid var(--line);border-radius:11px;padding:12px 14px}
+  .kpi .l{font-size:11px;text-transform:uppercase;letter-spacing:.5px;color:var(--muted)}
+  .kpi .v{font-size:23px;font-weight:650;margin-top:3px;font-variant-numeric:tabular-nums}
+  .seg{display:flex;background:var(--panel2);border:1px solid var(--line);border-radius:9px;overflow:hidden;margin-bottom:12px}
+  .seg button{flex:1;border:none;border-radius:0;background:none;padding:9px;font-size:12.5px}
+  .seg button.on{background:var(--accent);color:#06130f;font-weight:650}
+  .weights{margin-top:6px}
+  .wrow{display:flex;align-items:center;gap:10px;margin:7px 0;font-size:13px}
+  .wbar{flex:1;height:9px;background:var(--grid);border-radius:999px;overflow:hidden;position:relative}
+  .wbar i{position:absolute;left:0;top:0;bottom:0;border-radius:999px}
+  .wval{width:62px;text-align:right;font-variant-numeric:tabular-nums;color:var(--muted)}
+  .field{display:flex;align-items:center;justify-content:space-between;gap:10px;margin:10px 0}
+  .field input[type=range]{flex:1;accent-color:var(--accent)}
+  .legend{display:flex;gap:16px;flex-wrap:wrap;font-size:12px;color:var(--muted);margin-top:10px}
+  .legend span{display:inline-flex;align-items:center}
+  .dot{width:9px;height:9px;border-radius:50%;margin-right:6px;display:inline-block}
+  details{margin-top:14px}summary{cursor:pointer;color:var(--muted);font-size:12.5px}
+  .cm{margin-top:10px;overflow-x:auto}
+  .cm input.num{width:52px}
+  .note{color:var(--muted);font-size:12px;margin-top:10px;line-height:1.5}
+</style>
+</head>
+<body>
+<div class="wrap">
+  <header>
+    <h1><span>Portfolio</span> Optimizer</h1>
+    <div class="sub">Markowitz mean-variance optimization — build the efficient frontier, find the max-Sharpe and minimum-variance portfolios, and see the optimal asset weights.</div>
+  </header>
+
+  <div class="grid">
+    <div style="display:flex;flex-direction:column;gap:18px">
+      <div class="panel">
+        <h2>Risk / Return Space <span class="sub" style="text-transform:none;letter-spacing:0">annualized</span></h2>
+        <canvas id="chart" height="360"></canvas>
+        <div class="legend">
+          <span><i class="dot" style="background:var(--accent)"></i>Efficient frontier</span>
+          <span><i class="dot" style="background:var(--gold)"></i>Max-Sharpe (tangency)</span>
+          <span><i class="dot" style="background:var(--accent2)"></i>Min-variance</span>
+          <span><i class="dot" style="background:#64748b"></i>Random portfolios</span>
+          <span><i class="dot" style="background:#ffffff"></i>Individual assets</span>
+        </div>
+      </div>
+
+      <div class="panel">
+        <h2>Assets</h2>
+        <table id="assetTbl">
+          <thead><tr><th>Asset</th><th>Exp. Return %</th><th>Volatility %</th><th></th></tr></thead>
+          <tbody id="assetBody"></tbody>
+        </table>
+        <div class="toolbar">
+          <button id="addAsset">+ Add asset</button>
+          <button id="loadDemo">Load sample set</button>
+        </div>
+        <details>
+          <summary>Correlation matrix (how assets move together, −1 to 1)</summary>
+          <div class="cm" id="corrWrap"></div>
+        </details>
+        <div class="note">Returns and volatilities are your annualized assumptions. The optimizer finds the mix with the best trade-off. Long/short allowed in the analytic frontier; the random cloud is long-only.</div>
+      </div>
+    </div>
+
+    <div style="display:flex;flex-direction:column;gap:18px">
+      <div class="panel">
+        <h2>Optimal Portfolio</h2>
+        <div class="seg" id="seg">
+          <button data-m="sharpe" class="on">Max Sharpe</button>
+          <button data-m="minvar">Min Variance</button>
+          <button data-m="target">Target Return</button>
+        </div>
+        <div class="field" id="targetField" style="display:none">
+          <span class="sub">Target return</span>
+          <input type="range" id="targetRet" min="0" max="20" step="0.25" value="8" />
+          <b id="targetRetVal" style="width:48px;text-align:right">8.0%</b>
+        </div>
+        <div class="kpis">
+          <div class="kpi"><div class="l">Expected Return</div><div class="v" id="k-ret" style="color:var(--accent)">—</div></div>
+          <div class="kpi"><div class="l">Volatility</div><div class="v" id="k-vol" style="color:var(--gold)">—</div></div>
+          <div class="kpi"><div class="l">Sharpe Ratio</div><div class="v" id="k-sharpe">—</div></div>
+          <div class="kpi"><div class="l">Risk-free rate</div><div class="v" id="k-rf" style="font-size:19px">—</div></div>
+        </div>
+        <div class="field">
+          <span class="sub">Risk-free rate</span>
+          <input type="range" id="rf" min="0" max="8" step="0.25" value="4" />
+          <b id="rfVal" style="width:48px;text-align:right">4.0%</b>
+        </div>
+        <div class="weights" id="weights"></div>
+      </div>
+    </div>
+  </div>
+</div>
+
+<script>
+/* ============ Matrix helpers ============ */
+function matInv(M){
+  const n=M.length, A=M.map((r,i)=>[...r,...Array(n).fill(0).map((_,j)=>i===j?1:0)]);
+  for(let c=0;c<n;c++){
+    let piv=c; for(let r=c+1;r<n;r++) if(Math.abs(A[r][c])>Math.abs(A[piv][c])) piv=r;
+    if(Math.abs(A[piv][c])<1e-12) return null; // singular
+    [A[c],A[piv]]=[A[piv],A[c]];
+    const d=A[c][c]; for(let j=0;j<2*n;j++) A[c][j]/=d;
+    for(let r=0;r<n;r++){ if(r===c)continue; const f=A[r][c];
+      for(let j=0;j<2*n;j++) A[r][j]-=f*A[c][j]; }
+  }
+  return A.map(r=>r.slice(n));
+}
+const matVec=(M,v)=>M.map(r=>r.reduce((s,x,j)=>s+x*v[j],0));
+const dot=(a,b)=>a.reduce((s,x,i)=>s+x*b[i],0);
+const scale=(v,k)=>v.map(x=>x*k);
+const add=(a,b)=>a.map((x,i)=>x+b[i]);
+
+/* ============ State ============ */
+const COLORS=["#43e0c0","#5b8cff","#ffcc66","#ff6b7a","#a78bfa","#4ade80","#f472b6","#38bdf8"];
+let assets, corr; // corr is symmetric matrix of correlations
+let mode="sharpe";
+
+const SAMPLE=[
+  {name:"US Stocks", ret:9.5, vol:16},
+  {name:"Intl Stocks", ret:8.0, vol:18},
+  {name:"Bonds", ret:4.0, vol:6},
+  {name:"Real Estate", ret:7.5, vol:14},
+  {name:"Gold", ret:5.0, vol:15}
+];
+const SAMPLE_CORR=[
+  [1.00,0.80,0.10,0.60,0.05],
+  [0.80,1.00,0.15,0.55,0.10],
+  [0.10,0.15,1.00,0.20,0.30],
+  [0.60,0.55,0.20,1.00,0.25],
+  [0.05,0.10,0.30,0.25,1.00]
+];
+
+function loadSample(){
+  assets=SAMPLE.map((a,i)=>({...a,color:COLORS[i]}));
+  corr=SAMPLE_CORR.map(r=>[...r]);
+  renderAssets(); recompute();
+}
+function addAsset(){
+  const i=assets.length;
+  assets.push({name:"Asset "+(i+1), ret:7, vol:12, color:COLORS[i%COLORS.length]});
+  // extend correlation matrix (new asset uncorrelated by default)
+  corr.forEach(r=>r.push(0));
+  corr.push(assets.map((_,j)=>j===i?1:0));
+  renderAssets(); recompute();
+}
+function removeAsset(i){
+  if(assets.length<=2) return;
+  assets.splice(i,1);
+  corr.splice(i,1); corr.forEach(r=>r.splice(i,1));
+  renderAssets(); recompute();
+}
+
+/* ============ Covariance ============ */
+function covMatrix(){
+  const n=assets.length;
+  return assets.map((a,i)=>assets.map((b,j)=>
+    (a.vol/100)*(b.vol/100)*corr[i][j]));
+}
+
+/* ============ Mean-variance math (analytic, allows short) ============ */
+function frontierPoint(targetRet, Sigma, mu){
+  // minimize w'Σw s.t. w'1=1, w'mu=targetRet  (Lagrangian closed form)
+  const inv=matInv(Sigma); if(!inv) return null;
+  const ones=mu.map(()=>1);
+  const iOnes=matVec(inv,ones), iMu=matVec(inv,mu);
+  const A=dot(ones,iOnes), B=dot(ones,iMu), C=dot(mu,iMu);
+  const D=A*C-B*B; if(Math.abs(D)<1e-12) return null;
+  const lam=(C-B*targetRet)/D, gam=(A*targetRet-B)/D;
+  const w=add(scale(iOnes,lam),scale(iMu,gam));
+  return w;
+}
+function tangency(Sigma, mu, rf){
+  const inv=matInv(Sigma); if(!inv) return null;
+  const excess=mu.map(m=>m-rf);
+  const z=matVec(inv,excess);
+  const s=z.reduce((a,b)=>a+b,0);
+  if(Math.abs(s)<1e-12) return null;
+  return z.map(x=>x/s);
+}
+function minVariance(Sigma){
+  const inv=matInv(Sigma); if(!inv) return null;
+  const ones=Sigma.map(()=>1);
+  const iOnes=matVec(inv,ones);
+  const s=iOnes.reduce((a,b)=>a+b,0);
+  return iOnes.map(x=>x/s);
+}
+function portStats(w, Sigma, mu){
+  const ret=dot(w,mu);
+  const vol=Math.sqrt(Math.max(0,dot(w,matVec(Sigma,w))))*100; // back to %
+  return {ret, vol};
+}
+
+/* ============ Compute everything ============ */
+let computed={};
+function recompute(){
+  const mu=assets.map(a=>a.ret);
+  const Sigma=covMatrix();
+  const rf=parseFloat($("rf").value);
+
+  // frontier line across a range of target returns
+  const lo=Math.min(...mu)-3, hi=Math.max(...mu)+3;
+  const front=[];
+  for(let t=lo;t<=hi;t+=(hi-lo)/80){
+    const w=frontierPoint(t,Sigma,mu); if(!w)continue;
+    const st=portStats(w,Sigma,mu); front.push(st);
+  }
+  // special portfolios
+  const wT=tangency(Sigma,mu,rf), wM=minVariance(Sigma);
+  const tanP=wT?{w:wT,...portStats(wT,Sigma,mu)}:null;
+  const minP=wM?{w:wM,...portStats(wM,Sigma,mu)}:null;
+
+  // Monte Carlo long-only cloud
+  const cloud=[];
+  const n=assets.length;
+  for(let k=0;k<1500;k++){
+    let w=Array.from({length:n},()=>Math.random());
+    // occasionally concentrate for spread
+    if(Math.random()<0.3){const p=1+Math.random()*4; w=w.map(x=>Math.pow(x,p));}
+    const sum=w.reduce((a,b)=>a+b,0); w=w.map(x=>x/sum);
+    const st=portStats(w,Sigma,mu); cloud.push(st);
+  }
+  // individual assets
+  const pts=assets.map(a=>({ret:a.ret,vol:a.vol,color:a.color,name:a.name}));
+
+  // selected portfolio
+  let sel;
+  if(mode==="sharpe") sel=tanP;
+  else if(mode==="minvar") sel=minP;
+  else { const t=parseFloat($("targetRet").value); const w=frontierPoint(t,Sigma,mu);
+         sel=w?{w,...portStats(w,Sigma,mu)}:null; }
+
+  computed={front,tanP,minP,cloud,pts,sel,rf,mu};
+  renderKPIs(); renderWeights(); drawChart();
+}
+
+/* ============ Rendering ============ */
+const $=id=>document.getElementById(id);
+function fmt(x){return (x>=0?"":"")+x.toFixed(1)+"%";}
+
+function renderAssets(){
+  const b=$("assetBody"); b.innerHTML="";
+  assets.forEach((a,i)=>{
+    const tr=document.createElement("tr");
+    tr.innerHTML=`<td><span class="swatch" style="background:${a.color}"></span>
+        <input class="nm" value="${a.name}" data-i="${i}" data-f="name"></td>
+      <td><input class="num" value="${a.ret}" data-i="${i}" data-f="ret"></td>
+      <td><input class="num" value="${a.vol}" data-i="${i}" data-f="vol"></td>
+      <td><button class="x" data-del="${i}" title="remove">×</button></td>`;
+    b.appendChild(tr);
+  });
+  b.querySelectorAll("input").forEach(inp=>inp.addEventListener("change",e=>{
+    const i=+e.target.dataset.i, f=e.target.dataset.f;
+    if(f==="name") assets[i].name=e.target.value;
+    else assets[i][f]=parseFloat(e.target.value)||0;
+    recompute();
+  }));
+  b.querySelectorAll("[data-del]").forEach(btn=>btn.addEventListener("click",e=>removeAsset(+e.target.dataset.del)));
+  renderCorr();
+}
+function renderCorr(){
+  const n=assets.length;
+  let html='<table><thead><tr><th></th>'+assets.map(a=>`<th>${a.name.slice(0,6)}</th>`).join('')+'</tr></thead><tbody>';
+  for(let i=0;i<n;i++){
+    html+=`<tr><td style="color:var(--muted)">${assets[i].name.slice(0,8)}</td>`;
+    for(let j=0;j<n;j++){
+      if(i===j) html+=`<td style="color:var(--muted)">1</td>`;
+      else if(j<i) html+=`<td style="color:var(--muted)">${corr[i][j].toFixed(2)}</td>`;
+      else html+=`<td><input class="num" value="${corr[i][j]}" data-i="${i}" data-j="${j}"></td>`;
+    }
+    html+='</tr>';
+  }
+  html+='</tbody></table>';
+  $("corrWrap").innerHTML=html;
+  $("corrWrap").querySelectorAll("input").forEach(inp=>inp.addEventListener("change",e=>{
+    const i=+e.target.dataset.i, j=+e.target.dataset.j;
+    let v=Math.max(-1,Math.min(1,parseFloat(e.target.value)||0));
+    corr[i][j]=v; corr[j][i]=v; e.target.value=v; recompute();
+  }));
+}
+function renderKPIs(){
+  const s=computed.sel;
+  if(!s){$("k-ret").textContent=$("k-vol").textContent=$("k-sharpe").textContent="n/a";return;}
+  $("k-ret").textContent=s.ret.toFixed(2)+"%";
+  $("k-vol").textContent=s.vol.toFixed(2)+"%";
+  const sharpe=(s.ret-computed.rf)/s.vol;
+  $("k-sharpe").textContent=sharpe.toFixed(2);
+  $("k-rf").textContent=computed.rf.toFixed(1)+"%";
+}
+function renderWeights(){
+  const s=computed.sel, box=$("weights");
+  if(!s){box.innerHTML="";return;}
+  box.innerHTML=assets.map((a,i)=>{
+    const w=s.w[i]*100;
+    const neg=w<0;
+    const width=Math.min(100,Math.abs(w));
+    return `<div class="wrow"><span style="width:92px"><span class="swatch" style="background:${a.color}"></span>${a.name.slice(0,10)}</span>
+      <div class="wbar"><i style="width:${width}%;background:${neg?'var(--bad)':a.color}"></i></div>
+      <span class="wval" style="${neg?'color:var(--bad)':''}">${w.toFixed(1)}%</span></div>`;
+  }).join('');
+}
+
+/* ------- scatter chart ------- */
+function drawChart(){
+  const cv=$("chart"), dpr=window.devicePixelRatio||1;
+  const w=cv.clientWidth, h=360;
+  cv.width=w*dpr; cv.height=h*dpr;
+  const x=cv.getContext("2d"); x.scale(dpr,dpr); x.clearRect(0,0,w,h);
+  const padL=44,padR=14,padT=14,padB=34;
+  const pw=w-padL-padR, ph=h-padT-padB;
+  // ranges
+  const allVol=[...computed.cloud.map(p=>p.vol),...computed.pts.map(p=>p.vol),...computed.front.map(p=>p.vol)];
+  const allRet=[...computed.cloud.map(p=>p.ret),...computed.pts.map(p=>p.ret),...computed.front.map(p=>p.ret)];
+  const vMax=Math.max(...allVol)*1.08, rMin=Math.min(...allRet,0)-1, rMax=Math.max(...allRet)+1;
+  const X=v=>padL+pw*(v/vMax);
+  const Y=r=>padT+ph*(1-(r-rMin)/(rMax-rMin));
+  // grid
+  x.strokeStyle="#1a2531";x.fillStyle="#8696a7";x.font="10px sans-serif";x.lineWidth=1;
+  for(let r=Math.ceil(rMin);r<=rMax;r+=2){x.beginPath();x.moveTo(padL,Y(r));x.lineTo(w-padR,Y(r));x.stroke();x.fillText(r+"%",6,Y(r)+3);}
+  for(let v=0;v<=vMax;v+=4){x.beginPath();x.moveTo(X(v),padT);x.lineTo(X(v),h-padB);x.strokeStyle="#161f29";x.stroke();x.fillText(v+"%",X(v)-6,h-padB+16);}
+  x.fillText("Volatility (risk) →",padL,h-6);
+  x.save();x.translate(12,padT+ph/2);x.rotate(-Math.PI/2);x.fillText("Expected return →",0,0);x.restore();
+  // cloud
+  computed.cloud.forEach(p=>{x.fillStyle="rgba(100,116,139,.35)";x.beginPath();x.arc(X(p.vol),Y(p.ret),1.6,0,7);x.fill();});
+  // frontier line
+  if(computed.front.length){
+    x.strokeStyle="#43e0c0";x.lineWidth=2.2;x.beginPath();
+    computed.front.forEach((p,i)=>{const px=X(p.vol),py=Y(p.ret);i?x.lineTo(px,py):x.moveTo(px,py);});
+    x.stroke();
+  }
+  // capital market line (from rf through tangency)
+  if(computed.tanP){
+    const rf=computed.rf;
+    x.strokeStyle="rgba(255,204,102,.5)";x.setLineDash([5,5]);x.lineWidth=1.4;x.beginPath();
+    x.moveTo(X(0),Y(rf));
+    const slope=(computed.tanP.ret-rf)/computed.tanP.vol;
+    x.lineTo(X(vMax),Y(rf+slope*vMax));x.stroke();x.setLineDash([]);
+  }
+  // individual assets
+  computed.pts.forEach(p=>{
+    x.fillStyle="#fff";x.beginPath();x.arc(X(p.vol),Y(p.ret),4,0,7);x.fill();
+    x.fillStyle=p.color;x.beginPath();x.arc(X(p.vol),Y(p.ret),2.4,0,7);x.fill();
+    x.fillStyle="#b9c6d3";x.font="10px sans-serif";x.fillText(p.name,X(p.vol)+7,Y(p.ret)+3);
+  });
+  // special markers
+  function marker(p,col,r){ if(!p)return; x.fillStyle=col;x.strokeStyle="#0b0f14";x.lineWidth=2;
+    x.beginPath();x.arc(X(p.vol),Y(p.ret),r,0,7);x.fill();x.stroke(); }
+  marker(computed.minP,"#5b8cff",6);
+  marker(computed.tanP,"#ffcc66",6.5);
+  // selected highlight ring
+  if(computed.sel){x.strokeStyle="#fff";x.lineWidth=2;x.beginPath();x.arc(X(computed.sel.vol),Y(computed.sel.ret),9,0,7);x.stroke();}
+}
+
+/* ------- controls ------- */
+$("addAsset").addEventListener("click",addAsset);
+$("loadDemo").addEventListener("click",loadSample);
+$("rf").addEventListener("input",e=>{$("rfVal").textContent=parseFloat(e.target.value).toFixed(1)+"%";recompute();});
+$("targetRet").addEventListener("input",e=>{$("targetRetVal").textContent=parseFloat(e.target.value).toFixed(1)+"%";recompute();});
+document.querySelectorAll("#seg button").forEach(b=>b.addEventListener("click",e=>{
+  mode=e.target.dataset.m;
+  document.querySelectorAll("#seg button").forEach(x=>x.classList.toggle("on",x===e.target));
+  $("targetField").style.display= mode==="target"?"flex":"none";
+  recompute();
+}));
+window.addEventListener("resize",drawChart);
+
+loadSample();
+</script>
+</body>
+</html>
