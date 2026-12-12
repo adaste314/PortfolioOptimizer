@@ -11,14 +11,21 @@ expected returns, volatilities, and correlations, and the tool computes:
 - the **capital market line** from the risk-free rate through the tangency portfolio,
 - and the **optimal asset weights** for whichever portfolio you select.
 
-## Run it
-No build step, no dependencies. Just open the file:
+## Run it — two ways
+
+**1. Browser (zero install).** No build step, no dependencies — just open the file:
 
 ```bash
-open index.html
+open index.html        # or double-click index.html in Finder
 ```
 
-(or double-click `index.html` in Finder)
+**2. Streamlit (Python).** Same math (numpy), rebuilt with editable tables, sliders, and
+Altair charts:
+
+```bash
+pip install -r requirements.txt
+streamlit run app.py
+```
 
 ## How it works
 Classic closed-form Markowitz optimization with matrix algebra (Gauss-Jordan inversion,
