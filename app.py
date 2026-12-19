@@ -42,13 +42,20 @@ def frontier_point(target, Sigma, mu):
 
 
 def tangency(Sigma, mu, rf):
+    """Max-Sharpe (tangency) portfolio: w ∝ Σ⁻¹(μ − rf·1), normalized to sum 1.
+
+    Valid only when s = 1ᵀΣ⁻¹(μ − rf) > 0, i.e. the risk-free rate is below the global
+    minimum-variance return. When s ≤ 0 the capital market line can't be tangent to the
+    upper frontier and no max-Sharpe portfolio exists — return None rather than the
+    sign-flipped inefficient point the raw formula would give.
+    """
     try:
         inv = np.linalg.inv(Sigma)
     except np.linalg.LinAlgError:
         return None
     z = inv @ (mu - rf)
     s = z.sum()
-    return z / s if abs(s) > 1e-12 else None
+    return z / s if s > 1e-12 else None
 
 
 def min_variance(Sigma):
@@ -180,14 +187,18 @@ else:
 st.caption(f"History window: **{d['period']}** ({d['start']} → {d['end']}) · prices as of {d['end']}")
 
 # ----------------------------- optimization -----------------------------
-lo, hi = mu.min() - 3, mu.max() + 3
-front = [port_stats(w, Sigma, mu) for w in (frontier_point(t, Sigma, mu) for t in np.linspace(lo, hi, 80)) if w is not None]
-front_df = pd.DataFrame(front, columns=["ret", "vol"]) if front else pd.DataFrame(columns=["ret", "vol"])
-
 wT, wM = tangency(Sigma, mu, rf), min_variance(Sigma)
 tanP = (wT, *port_stats(wT, Sigma, mu)) if wT is not None else None
 minP = (wM, *port_stats(wM, Sigma, mu)) if wM is not None else None
 cur_ret, cur_vol = port_stats(w_cur, Sigma, mu)
+
+# Efficient frontier = the UPPER branch of the Markowitz bullet only: target returns at or
+# above the minimum-variance return. (Including the lower, inefficient branch makes the line
+# fold back on itself.) Points are ordered by target return so the curve draws smoothly.
+r_mv = minP[1] if minP is not None else float(mu.min())
+targets = np.linspace(r_mv, float(mu.max()) + 5, 60)
+front = [port_stats(w, Sigma, mu) for w in (frontier_point(t, Sigma, mu) for t in targets) if w is not None]
+front_df = pd.DataFrame(front, columns=["ret", "vol"]).reset_index().rename(columns={"index": "order"})
 
 # ----------------------------- current portfolio -----------------------------
 st.subheader("Your current portfolio")
@@ -215,8 +226,13 @@ c1, c2 = st.columns([2, 1])
 mode = c1.radio("Target", ["Max Sharpe", "Min Variance", "Target Return"], horizontal=True)
 target = None
 if mode == "Target Return":
-    target = c2.slider("Target return (%)", round(float(mu.min()) - 2, 1),
-                       round(float(mu.max()) + 2, 1), round(float(cur_ret), 1), 0.25)
+    # restrict to the efficient branch: targets at or above the min-variance return
+    t_lo = round(float(minP[1]), 1) if minP is not None else round(float(mu.min()), 1)
+    t_hi = round(float(mu.max()) + 5, 1)
+    t_default = min(max(round(float(cur_ret), 1), t_lo), t_hi)
+    target = c2.slider("Target return (%)", t_lo, t_hi, t_default, 0.25,
+                       help="Range covers the efficient frontier only (≥ the "
+                            "minimum-variance return).")
 
 if mode == "Max Sharpe":
     sel = tanP
@@ -233,7 +249,7 @@ with chart_col:
     layers = []
     if not front_df.empty:
         layers.append(alt.Chart(front_df).mark_line(color="#43e0c0", strokeWidth=2.5)
-                      .encode(x="vol:Q", y="ret:Q"))
+                      .encode(x="vol:Q", y="ret:Q", order="order:Q"))
     if tanP is not None:
         slope = (tanP[1] - rf) / tanP[2]
         vmax = float(max(vol.max(), cur_vol)) * 1.1
@@ -262,7 +278,15 @@ with chart_col:
 
 with w_col:
     if sel is None:
-        st.error("Covariance matrix is singular — try a longer history window or fewer overlapping stocks.")
+        if mode == "Max Sharpe" and tanP is None and minP is not None:
+            st.warning(
+                f"No max-Sharpe (tangency) portfolio exists: the risk-free rate "
+                f"({rf:.1f}%) is at or above this portfolio's minimum-variance return "
+                f"({minP[1]:.1f}%). Lower the risk-free rate, or use **Min Variance** / "
+                f"**Target Return**.")
+        else:
+            st.error("Covariance matrix is singular — try a longer history window or fewer "
+                     "overlapping/duplicate stocks.")
     else:
         w_opt, r_opt, v_opt = sel
         k1, k2 = st.columns(2)
