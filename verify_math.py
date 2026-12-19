@@ -19,7 +19,7 @@ PASS, FAIL = "\033[92mPASS\033[0m", "\033[91mFAIL\033[0m"
 results = []
 def check(name, cond, detail=""):
     results.append(bool(cond))
-    print(f"  [{PASS if cond else FAIL}] {name}" + (f"  — {detail}" if detail else ""))
+    print(f"  [{PASS if cond else FAIL}] {name}" + (f"  ({detail})" if detail else ""))
 
 rng = np.random.default_rng(0)
 
@@ -68,7 +68,7 @@ def scipy_tangency(Sigma, mu, rf):
     return best.x
 
 print("=" * 70)
-print("1. UNIT / ANNUALIZATION — covariance built from real returns")
+print("1. UNIT / ANNUALIZATION: covariance built from real returns")
 print("=" * 70)
 import pandas as pd
 # synthetic daily returns, known annualization

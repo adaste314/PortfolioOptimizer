@@ -1,4 +1,4 @@
-"""Portfolio Optimizer — Streamlit edition (real stock-by-stock).
+"""Portfolio Optimizer, Streamlit edition (real stock-by-stock).
 
 Enter your actual holdings ticker-by-ticker (symbol + shares). The app pulls real
 price history from Yahoo Finance and computes everything from the data: each stock's
@@ -46,7 +46,7 @@ def tangency(Sigma, mu, rf):
 
     Valid only when s = 1ᵀΣ⁻¹(μ − rf) > 0, i.e. the risk-free rate is below the global
     minimum-variance return. When s ≤ 0 the capital market line can't be tangent to the
-    upper frontier and no max-Sharpe portfolio exists — return None rather than the
+    upper frontier and no max-Sharpe portfolio exists, so return None rather than the
     sign-flipped inefficient point the raw formula would give.
     """
     try:
@@ -97,7 +97,7 @@ if "holdings" not in st.session_state:
 # ----------------------------- header -----------------------------
 st.title("📈 Portfolio Optimizer")
 st.caption("Enter your holdings stock-by-stock. Returns, volatility, and correlations are "
-           "computed from real Yahoo Finance price history — no guesswork.")
+           "computed from real Yahoo Finance price history, no guesswork.")
 
 # ----------------------------- holdings input -----------------------------
 with st.sidebar:
@@ -143,7 +143,7 @@ if run:
     valid = list(prices.columns)
     dropped = [t for t in tickers if t not in valid]
     if dropped:
-        st.warning(f"No data for: {', '.join(dropped)} — skipped. Check the symbols.")
+        st.warning(f"No data for: {', '.join(dropped)} (skipped). Check the symbols.")
     if len(valid) < 2:
         st.error("Need at least two valid tickers with price history.")
         st.stop()
@@ -218,7 +218,7 @@ m1, m2, m3, m4 = st.columns(4)
 m1.metric("Total value", f"${total:,.0f}")
 m2.metric("Expected return", f"{cur_ret:.2f}%")
 m3.metric("Volatility (risk)", f"{cur_vol:.2f}%")
-m4.metric("Sharpe ratio", f"{(cur_ret-rf)/cur_vol:.2f}" if cur_vol else "—")
+m4.metric("Sharpe ratio", f"{(cur_ret-rf)/cur_vol:.2f}" if cur_vol else "n/a")
 
 tbl = pd.DataFrame({
     "Ticker": valid, "Shares": shares, "Price": last, "Value": value,
@@ -269,7 +269,7 @@ with chart_col:
     xlo, xhi = max(0.0, min(vols_all) - 3), max(vols_all) * 1.05
     ylo, yhi = min(rets_all) - 3, max(rets_all) + 3
     # fixed domains + per-mark clip=True: overflow (e.g. the CML) is clipped to the viewport
-    # without distorting line slopes. (clamp=True would drag endpoints to the edge — don't.)
+    # without distorting line slopes. (clamp=True would drag endpoints to the edge, so don't.)
     xscale = alt.Scale(domain=[xlo, xhi], nice=False)
     yscale = alt.Scale(domain=[ylo, yhi], nice=False)
     X = alt.X("vol:Q", title="Volatility (risk) %", scale=xscale)
@@ -311,7 +311,7 @@ with w_col:
                 f"({minP[1]:.1f}%). Lower the risk-free rate, or use **Min Variance** / "
                 f"**Target Return**.")
         else:
-            st.error("Covariance matrix is singular — try a longer history window or fewer "
+            st.error("Covariance matrix is singular. Try a longer history window or fewer "
                      "overlapping/duplicate stocks.")
     else:
         w_opt, r_opt, v_opt = sel
