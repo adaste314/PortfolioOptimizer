@@ -195,8 +195,20 @@ cur_ret, cur_vol = port_stats(w_cur, Sigma, mu)
 # Efficient frontier = the UPPER branch of the Markowitz bullet only: target returns at or
 # above the minimum-variance return. (Including the lower, inefficient branch makes the line
 # fold back on itself.) Points are ordered by target return so the curve draws smoothly.
+# The upper target is chosen so the curve reaches roughly the widest-volatility stock, so the
+# frontier visibly sweeps the plot instead of ending in a tiny stub.
 r_mv = minP[1] if minP is not None else float(mu.min())
-targets = np.linspace(r_mv, float(mu.max()) + 5, 60)
+try:
+    _inv = np.linalg.inv(Sigma); _ones = np.ones(len(mu))
+    A_, B_, C_ = _ones @ _inv @ _ones, _ones @ _inv @ mu, mu @ _inv @ mu
+    D_ = A_ * C_ - B_ * B_
+    v_span = max(float(vol.max()), cur_vol, tanP[2] if tanP else 0) * 1.03  # target vol to reach
+    disc = B_ * B_ - A_ * (C_ - D_ * v_span ** 2)
+    r_hi = (B_ + np.sqrt(disc)) / A_ if disc > 0 and A_ > 0 else float(mu.max()) + 5
+except np.linalg.LinAlgError:
+    r_hi = float(mu.max()) + 5
+r_hi = max(r_hi, r_mv + 1)
+targets = np.linspace(r_mv, r_hi, 80)
 front = [port_stats(w, Sigma, mu) for w in (frontier_point(t, Sigma, mu) for t in targets) if w is not None]
 front_df = pd.DataFrame(front, columns=["ret", "vol"]).reset_index().rename(columns={"index": "order"})
 
@@ -246,33 +258,47 @@ else:
 chart_col, w_col = st.columns([3, 2])
 
 with chart_col:
+    stock_pts = pd.DataFrame({"vol": vol, "ret": mu, "Ticker": valid})
+    # axis bounds driven by the real data (stocks + frontier + markers), NOT the CML, so the
+    # capital market line can't stretch the scale and shrink the frontier to a stub.
+    vols_all = list(stock_pts["vol"]) + list(front_df["vol"]) + [cur_vol]
+    rets_all = list(stock_pts["ret"]) + list(front_df["ret"]) + [cur_ret, rf]
+    for p in (minP, tanP):
+        if p is not None:
+            vols_all.append(p[2]); rets_all.append(p[1])
+    xlo, xhi = max(0.0, min(vols_all) - 3), max(vols_all) * 1.05
+    ylo, yhi = min(rets_all) - 3, max(rets_all) + 3
+    # fixed domains + per-mark clip=True: overflow (e.g. the CML) is clipped to the viewport
+    # without distorting line slopes. (clamp=True would drag endpoints to the edge — don't.)
+    xscale = alt.Scale(domain=[xlo, xhi], nice=False)
+    yscale = alt.Scale(domain=[ylo, yhi], nice=False)
+    X = alt.X("vol:Q", title="Volatility (risk) %", scale=xscale)
+    Y = alt.Y("ret:Q", title="Expected return %", scale=yscale)
+
     layers = []
     if not front_df.empty:
-        layers.append(alt.Chart(front_df).mark_line(color="#43e0c0", strokeWidth=2.5)
-                      .encode(x="vol:Q", y="ret:Q", order="order:Q"))
+        layers.append(alt.Chart(front_df).mark_line(color="#43e0c0", strokeWidth=3, clip=True)
+                      .encode(x=X, y=Y, order="order:Q"))
     if tanP is not None:
         slope = (tanP[1] - rf) / tanP[2]
-        vmax = float(max(vol.max(), cur_vol)) * 1.1
-        cml = pd.DataFrame({"vol": [0, vmax], "ret": [rf, rf + slope * vmax]})
-        layers.append(alt.Chart(cml).mark_line(color="#ffcc66", strokeDash=[5, 5], opacity=0.6)
-                      .encode(x="vol:Q", y="ret:Q"))
-    stock_pts = pd.DataFrame({"vol": vol, "ret": mu, "Ticker": valid})
-    layers.append(alt.Chart(stock_pts).mark_point(size=90, color="#ffffff", filled=True)
-                  .encode(x=alt.X("vol:Q", title="Volatility (risk) %"),
-                          y=alt.Y("ret:Q", title="Expected return %"),
-                          tooltip=["Ticker", alt.Tooltip("ret", format=".1f"), alt.Tooltip("vol", format=".1f")]))
-    layers.append(alt.Chart(stock_pts).mark_text(dy=-11, color="#b9c6d3", fontSize=11)
-                  .encode(x="vol:Q", y="ret:Q", text="Ticker:N"))
+        cml = pd.DataFrame({"vol": [0, xhi], "ret": [rf, rf + slope * xhi]})
+        layers.append(alt.Chart(cml).mark_line(color="#ffcc66", strokeDash=[5, 5],
+                      opacity=0.6, clip=True).encode(x=X, y=Y))
+    layers.append(alt.Chart(stock_pts).mark_point(size=90, color="#ffffff", filled=True, clip=True)
+                  .encode(x=X, y=Y, tooltip=["Ticker", alt.Tooltip("ret", format=".1f"),
+                                             alt.Tooltip("vol", format=".1f")]))
+    layers.append(alt.Chart(stock_pts).mark_text(dy=-11, color="#b9c6d3", fontSize=11, clip=True)
+                  .encode(x=X, y=Y, text="Ticker:N"))
     def marker(p, color, size):
         return (alt.Chart(pd.DataFrame({"vol": [p[2]], "ret": [p[1]]}))
-                .mark_point(size=size, color=color, filled=True, stroke="#0b0f14", strokeWidth=2)
-                .encode(x="vol:Q", y="ret:Q"))
+                .mark_point(size=size, color=color, filled=True, stroke="#0b0f14",
+                            strokeWidth=2, clip=True).encode(x=X, y=Y))
     if minP is not None: layers.append(marker(minP, "#5b8cff", 180))
     if tanP is not None: layers.append(marker(tanP, "#ffcc66", 200))
     layers.append(alt.Chart(pd.DataFrame({"vol": [cur_vol], "ret": [cur_ret]}))
                   .mark_point(size=220, shape="diamond", color="#f472b6", filled=True,
-                              stroke="#0b0f14", strokeWidth=2).encode(x="vol:Q", y="ret:Q"))
-    st.altair_chart(alt.layer(*layers).properties(height=420).interactive(), use_container_width=True)
+                              stroke="#0b0f14", strokeWidth=2, clip=True).encode(x=X, y=Y))
+    st.altair_chart(alt.layer(*layers).properties(height=420), use_container_width=True)
     st.caption("🟢 efficient frontier · 🟡 max-Sharpe · 🔵 min-variance · 🔷 your portfolio (pink diamond) · "
                "⚪ individual stocks · dashed gold = capital market line")
 
