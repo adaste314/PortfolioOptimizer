@@ -1,9 +1,10 @@
-"""Portfolio Optimizer — Streamlit edition.
+"""Portfolio Optimizer — Streamlit edition (real stock-by-stock).
 
-Markowitz mean-variance optimization. Enter assets (expected return, volatility,
-correlations) and get the efficient frontier, max-Sharpe (tangency) portfolio,
-minimum-variance portfolio, the capital market line, a Monte Carlo cloud, and the
-optimal weights. Same math as the HTML version, done with numpy.
+Enter your actual holdings ticker-by-ticker (symbol + shares). The app pulls real
+price history from Yahoo Finance and computes everything from the data: each stock's
+annualized expected return and volatility, the full covariance matrix, your current
+portfolio's risk/return, the Markowitz efficient frontier, the max-Sharpe (tangency)
+and minimum-variance portfolios, and the trades to get from where you are to optimal.
 
 Run:  streamlit run app.py
 """
@@ -11,32 +12,16 @@ import numpy as np
 import pandas as pd
 import altair as alt
 import streamlit as st
+import yfinance as yf
 
-COLORS = ["#43e0c0", "#5b8cff", "#ffcc66", "#ff6b7a", "#a78bfa", "#4ade80", "#f472b6", "#38bdf8"]
-
-SAMPLE = pd.DataFrame({
-    "Asset": ["US Stocks", "Intl Stocks", "Bonds", "Real Estate", "Gold"],
-    "Expected Return %": [9.5, 8.0, 4.0, 7.5, 5.0],
-    "Volatility %": [16.0, 18.0, 6.0, 14.0, 15.0],
-})
-SAMPLE_CORR = np.array([
-    [1.00, 0.80, 0.10, 0.60, 0.05],
-    [0.80, 1.00, 0.15, 0.55, 0.10],
-    [0.10, 0.15, 1.00, 0.20, 0.30],
-    [0.60, 0.55, 0.20, 1.00, 0.25],
-    [0.05, 0.10, 0.30, 0.25, 1.00],
-])
-
+st.set_page_config(page_title="Portfolio Optimizer", page_icon="📈", layout="wide")
 
 # ----------------------------- mean-variance math -----------------------------
-def cov_matrix(vol, corr):
-    v = vol / 100.0
-    return np.outer(v, v) * corr
-
-
+# Convention: mu in percent (annualized return %), Sigma in percent^2 (annualized),
+# so port_stats returns (return %, volatility %).
 def port_stats(w, Sigma, mu):
     ret = float(w @ mu)
-    vol = float(np.sqrt(max(0.0, w @ Sigma @ w)) * 100)
+    vol = float(np.sqrt(max(0.0, w @ Sigma @ w)))
     return ret, vol
 
 
@@ -76,106 +61,162 @@ def min_variance(Sigma):
     return i_ones / i_ones.sum()
 
 
-# ----------------------------- session state -----------------------------
-st.set_page_config(page_title="Portfolio Optimizer", page_icon="📈", layout="wide")
-if "assets" not in st.session_state:
-    st.session_state.assets = SAMPLE.copy()
-    st.session_state.corr = SAMPLE_CORR.copy()
+# ----------------------------- data -----------------------------
+@st.cache_data(ttl=3600, show_spinner=False)
+def fetch_prices(tickers, period):
+    df = yf.download(list(tickers), period=period, auto_adjust=True, progress=False)["Close"]
+    if isinstance(df, pd.Series):          # single ticker
+        df = df.to_frame(tickers[0])
+    return df.dropna(axis=1, how="all")    # drop tickers that returned nothing
 
+
+def analyze(prices):
+    rets = prices.pct_change().dropna(how="any")
+    mu = rets.mean() * 252 * 100                      # annualized return, %
+    Sigma = rets.cov() * 252 * 1e4                    # annualized covariance, %^2
+    vol = pd.Series(np.sqrt(np.diag(Sigma.to_numpy())), index=Sigma.index)
+    return mu, Sigma, vol, prices.iloc[-1]
+
+
+DEFAULT = pd.DataFrame({
+    "Ticker": ["AAPL", "MSFT", "NVDA", "AMZN", "JPM", "KO"],
+    "Shares": [15.0, 10.0, 12.0, 8.0, 20.0, 40.0],
+})
+PERIODS = {"6 months": "6mo", "1 year": "1y", "2 years": "2y", "3 years": "3y", "5 years": "5y"}
+
+if "holdings" not in st.session_state:
+    st.session_state.holdings = DEFAULT.copy()
+
+# ----------------------------- header -----------------------------
 st.title("📈 Portfolio Optimizer")
-st.caption("Markowitz mean-variance optimization — build the efficient frontier, find the "
-           "max-Sharpe and minimum-variance portfolios, and see the optimal asset weights.")
+st.caption("Enter your holdings stock-by-stock. Returns, volatility, and correlations are "
+           "computed from real Yahoo Finance price history — no guesswork.")
 
-left, right = st.columns([2, 1])
-
-# ----------------------------- inputs (left-bottom, but read first) -----------------------------
-with left:
-    chart_slot = st.container()          # chart rendered after we compute
-    st.subheader("Assets")
-    if st.button("↺ Reset to sample set"):
-        st.session_state.assets = SAMPLE.copy()
-        st.session_state.corr = SAMPLE_CORR.copy()
-        st.rerun()
-
-    assets = st.data_editor(
-        st.session_state.assets, num_rows="dynamic", use_container_width=True,
-        key="asset_editor",
+# ----------------------------- holdings input -----------------------------
+with st.sidebar:
+    st.header("Your holdings")
+    st.caption("Add one row per stock. Shares can be fractional.")
+    holdings = st.data_editor(
+        st.session_state.holdings, num_rows="dynamic", use_container_width=True,
+        key="holdings_editor", hide_index=True,
         column_config={
-            "Asset": st.column_config.TextColumn(width="medium"),
-            "Expected Return %": st.column_config.NumberColumn(format="%.1f", step=0.25),
-            "Volatility %": st.column_config.NumberColumn(format="%.1f", min_value=0.1, step=0.25),
+            "Ticker": st.column_config.TextColumn("Ticker", width="small"),
+            "Shares": st.column_config.NumberColumn("Shares", format="%.2f", min_value=0.0, step=1.0),
         })
-    assets = assets.dropna(subset=["Asset"]).reset_index(drop=True)
-    assets["Asset"] = assets["Asset"].astype(str)
-    assets["Expected Return %"] = pd.to_numeric(assets["Expected Return %"], errors="coerce").fillna(0.0)
-    assets["Volatility %"] = pd.to_numeric(assets["Volatility %"], errors="coerce").fillna(1.0).clip(lower=0.1)
-    st.session_state.assets = assets
-    n = len(assets)
-
-    # keep the correlation matrix sized to the asset list
-    corr = st.session_state.corr
-    if corr.shape[0] != n:
-        new = np.eye(n)
-        m = min(corr.shape[0], n)
-        new[:m, :m] = corr[:m, :m]
-        np.fill_diagonal(new, 1.0)
-        corr = new
-
-    if n >= 2:
-        with st.expander("Correlation matrix (how assets co-move, −1 to 1)"):
-            names = list(assets["Asset"])
-            cdf = pd.DataFrame(corr, index=names, columns=names)
-            edited = st.data_editor(cdf, use_container_width=True, key="corr_editor")
-            M = edited.to_numpy(dtype=float)
-            M = (M + M.T) / 2.0           # symmetrize
-            np.fill_diagonal(M, 1.0)
-            corr = np.clip(M, -1.0, 1.0)
-    st.session_state.corr = corr
-    st.caption("Returns and volatilities are your annualized assumptions. The analytic frontier "
-               "allows long/short (negative weights); the random cloud is long-only.")
-
-# ----------------------------- controls (right) -----------------------------
-with right:
-    st.subheader("Optimal portfolio")
-    mode = st.radio("Portfolio", ["Max Sharpe", "Min Variance", "Target Return"],
-                    horizontal=True, label_visibility="collapsed")
+    period_label = st.selectbox("History window", list(PERIODS), index=2,
+                                help="How much price history to compute returns/risk from.")
+    run = st.button("📊 Analyze portfolio", type="primary", use_container_width=True)
+    st.divider()
+    st.subheader("Assumptions")
     rf = st.slider("Risk-free rate (%)", 0.0, 8.0, 4.0, 0.25)
-    mu = assets["Expected Return %"].to_numpy(dtype=float)
-    target = None
-    if mode == "Target Return":
-        lo, hi = float(mu.min()), float(mu.max())
-        target = st.slider("Target return (%)", round(lo - 2, 1), round(hi + 2, 1),
-                           round((lo + hi) / 2, 1), 0.25)
+    ret_basis = st.radio("Expected-return basis", ["Historical (from prices)", "My own forecast"],
+                         help="Historical mean returns are noisy predictors. Switch to enter "
+                              "your own forward return views.")
 
-if n < 2:
-    st.warning("Add at least two assets to run the optimizer.")
+# clean + persist holdings
+holdings = holdings.dropna(subset=["Ticker"]).copy()
+holdings["Ticker"] = holdings["Ticker"].astype(str).str.strip().str.upper()
+holdings = holdings[holdings["Ticker"] != ""]
+holdings["Shares"] = pd.to_numeric(holdings["Shares"], errors="coerce").fillna(0.0)
+holdings = holdings.groupby("Ticker", as_index=False)["Shares"].sum()
+st.session_state.holdings = holdings
+
+if run:
+    st.session_state.pop("mu_override", None)   # reset manual forecasts on a fresh pull
+    tickers = tuple(holdings["Ticker"])
+    if len(tickers) < 2:
+        st.error("Add at least two tickers.")
+        st.stop()
+    with st.spinner(f"Fetching {len(tickers)} tickers…"):
+        try:
+            prices = fetch_prices(tickers, PERIODS[period_label])
+        except Exception as e:  # noqa: BLE001
+            st.error(f"Could not fetch price data: {e}")
+            st.stop()
+    valid = list(prices.columns)
+    dropped = [t for t in tickers if t not in valid]
+    if dropped:
+        st.warning(f"No data for: {', '.join(dropped)} — skipped. Check the symbols.")
+    if len(valid) < 2:
+        st.error("Need at least two valid tickers with price history.")
+        st.stop()
+    mu, Sigma, vol, last = analyze(prices)
+    st.session_state.data = dict(
+        valid=valid, mu=mu, Sigma=Sigma, vol=vol, last=last,
+        period=period_label, start=str(prices.index[0].date()), end=str(prices.index[-1].date()))
+
+if "data" not in st.session_state:
+    st.info("👈 Enter your holdings in the sidebar and click **Analyze portfolio** to begin.")
     st.stop()
 
-# ----------------------------- compute -----------------------------
-vol = assets["Volatility %"].to_numpy(dtype=float)
-Sigma = cov_matrix(vol, corr)
+# ----------------------------- pull computed data -----------------------------
+d = st.session_state.data
+valid = d["valid"]
+mu_hist = d["mu"][valid].to_numpy(dtype=float)
+Sigma = d["Sigma"].loc[valid, valid].to_numpy(dtype=float)
+vol = d["vol"][valid].to_numpy(dtype=float)
+last = d["last"][valid].to_numpy(dtype=float)
 
+shares = (holdings.set_index("Ticker")["Shares"].reindex(valid).fillna(0.0)).to_numpy(dtype=float)
+value = shares * last
+total = value.sum()
+w_cur = value / total if total > 0 else np.ones(len(valid)) / len(valid)
+
+# expected returns: historical or user forecast
+if ret_basis.startswith("My own"):
+    base = st.session_state.get("mu_override")
+    if base is None or len(base) != len(valid):
+        base = {t: round(float(m), 1) for t, m in zip(valid, mu_hist)}
+    st.subheader("Your expected-return forecasts")
+    fdf = pd.DataFrame({"Ticker": valid, "Expected Return %": [base[t] for t in valid]})
+    edited = st.data_editor(fdf, hide_index=True, use_container_width=True, key="forecast_editor",
+                            column_config={"Ticker": st.column_config.TextColumn(disabled=True),
+                                           "Expected Return %": st.column_config.NumberColumn(format="%.1f", step=0.5)})
+    st.session_state.mu_override = {r.Ticker: float(r._2) for r in edited.itertuples()}
+    mu = np.array([st.session_state.mu_override[t] for t in valid])
+else:
+    mu = mu_hist
+
+st.caption(f"History window: **{d['period']}** ({d['start']} → {d['end']}) · prices as of {d['end']}")
+
+# ----------------------------- optimization -----------------------------
 lo, hi = mu.min() - 3, mu.max() + 3
-front_w = [frontier_point(t, Sigma, mu) for t in np.linspace(lo, hi, 80)]
-front = [port_stats(w, Sigma, mu) for w in front_w if w is not None]
+front = [port_stats(w, Sigma, mu) for w in (frontier_point(t, Sigma, mu) for t in np.linspace(lo, hi, 80)) if w is not None]
 front_df = pd.DataFrame(front, columns=["ret", "vol"]) if front else pd.DataFrame(columns=["ret", "vol"])
 
-wT = tangency(Sigma, mu, rf)
-wM = min_variance(Sigma)
+wT, wM = tangency(Sigma, mu, rf), min_variance(Sigma)
 tanP = (wT, *port_stats(wT, Sigma, mu)) if wT is not None else None
 minP = (wM, *port_stats(wM, Sigma, mu)) if wM is not None else None
+cur_ret, cur_vol = port_stats(w_cur, Sigma, mu)
 
-rng = np.random.default_rng(42)
-cloud = []
-for _ in range(1500):
-    w = rng.random(n)
-    if rng.random() < 0.3:
-        w = w ** (1 + rng.random() * 4)
-    w /= w.sum()
-    cloud.append(port_stats(w, Sigma, mu))
-cloud_df = pd.DataFrame(cloud, columns=["ret", "vol"])
+# ----------------------------- current portfolio -----------------------------
+st.subheader("Your current portfolio")
+m1, m2, m3, m4 = st.columns(4)
+m1.metric("Total value", f"${total:,.0f}")
+m2.metric("Expected return", f"{cur_ret:.2f}%")
+m3.metric("Volatility (risk)", f"{cur_vol:.2f}%")
+m4.metric("Sharpe ratio", f"{(cur_ret-rf)/cur_vol:.2f}" if cur_vol else "—")
 
-asset_pts = pd.DataFrame({"ret": mu, "vol": vol, "name": assets["Asset"]})
+tbl = pd.DataFrame({
+    "Ticker": valid, "Shares": shares, "Price": last, "Value": value,
+    "Weight %": w_cur * 100, "Ann. Return %": mu, "Ann. Vol %": vol,
+}).sort_values("Value", ascending=False)
+st.dataframe(tbl, hide_index=True, use_container_width=True, column_config={
+    "Price": st.column_config.NumberColumn(format="$%.2f"),
+    "Value": st.column_config.NumberColumn(format="$%.0f"),
+    "Weight %": st.column_config.NumberColumn(format="%.1f"),
+    "Ann. Return %": st.column_config.NumberColumn(format="%.1f"),
+    "Ann. Vol %": st.column_config.NumberColumn(format="%.1f"),
+})
+
+# ----------------------------- target portfolio choice -----------------------------
+st.subheader("Optimal portfolio")
+c1, c2 = st.columns([2, 1])
+mode = c1.radio("Target", ["Max Sharpe", "Min Variance", "Target Return"], horizontal=True)
+target = None
+if mode == "Target Return":
+    target = c2.slider("Target return (%)", round(float(mu.min()) - 2, 1),
+                       round(float(mu.max()) + 2, 1), round(float(cur_ret), 1), 0.25)
 
 if mode == "Max Sharpe":
     sel = tanP
@@ -185,63 +226,84 @@ else:
     w = frontier_point(target, Sigma, mu)
     sel = (w, *port_stats(w, Sigma, mu)) if w is not None else None
 
-# ----------------------------- KPIs + weights (right) -----------------------------
-with right:
-    if sel is not None:
-        w_sel, r_sel, v_sel = sel
-        sharpe = (r_sel - rf) / v_sel if v_sel else 0.0
-        k1, k2 = st.columns(2)
-        k1.metric("Expected return", f"{r_sel:.2f}%")
-        k2.metric("Volatility", f"{v_sel:.2f}%")
-        k3, k4 = st.columns(2)
-        k3.metric("Sharpe ratio", f"{sharpe:.2f}")
-        k4.metric("Risk-free", f"{rf:.1f}%", delta_color="off")
+# ----------------------------- chart + weights -----------------------------
+chart_col, w_col = st.columns([3, 2])
 
-        st.markdown("**Optimal weights**")
-        wdf = pd.DataFrame({"Asset": assets["Asset"], "Weight": w_sel * 100})
-        bars = (alt.Chart(wdf)
-                .mark_bar()
-                .encode(x=alt.X("Weight:Q", title="Weight %"),
-                        y=alt.Y("Asset:N", sort="-x", title=None),
-                        color=alt.condition(alt.datum.Weight < 0,
-                                            alt.value("#ff6b7a"), alt.value("#43e0c0")),
-                        tooltip=["Asset", alt.Tooltip("Weight", format=".1f")]))
-        st.altair_chart(bars.properties(height=28 * n + 20), use_container_width=True)
-    else:
-        st.error("Covariance matrix is singular for this input — adjust correlations.")
-
-# ----------------------------- scatter chart (left) -----------------------------
-with chart_slot:
-    st.subheader("Risk / return space")
+with chart_col:
     layers = []
-    layers.append(alt.Chart(cloud_df).mark_circle(size=12, color="#64748b", opacity=0.3)
-                  .encode(x="vol:Q", y="ret:Q"))
     if not front_df.empty:
         layers.append(alt.Chart(front_df).mark_line(color="#43e0c0", strokeWidth=2.5)
                       .encode(x="vol:Q", y="ret:Q"))
     if tanP is not None:
         slope = (tanP[1] - rf) / tanP[2]
-        vmax = float(max(cloud_df["vol"].max(), asset_pts["vol"].max())) * 1.05
+        vmax = float(max(vol.max(), cur_vol)) * 1.1
         cml = pd.DataFrame({"vol": [0, vmax], "ret": [rf, rf + slope * vmax]})
         layers.append(alt.Chart(cml).mark_line(color="#ffcc66", strokeDash=[5, 5], opacity=0.6)
                       .encode(x="vol:Q", y="ret:Q"))
-    layers.append(alt.Chart(asset_pts).mark_point(size=90, color="#ffffff", filled=True)
+    stock_pts = pd.DataFrame({"vol": vol, "ret": mu, "Ticker": valid})
+    layers.append(alt.Chart(stock_pts).mark_point(size=90, color="#ffffff", filled=True)
                   .encode(x=alt.X("vol:Q", title="Volatility (risk) %"),
                           y=alt.Y("ret:Q", title="Expected return %"),
-                          tooltip=["name", alt.Tooltip("ret", format=".2f"),
-                                   alt.Tooltip("vol", format=".2f")]))
-    layers.append(alt.Chart(asset_pts).mark_text(dy=-12, color="#b9c6d3", fontSize=11)
-                  .encode(x="vol:Q", y="ret:Q", text="name:N"))
-    if minP is not None:
-        layers.append(alt.Chart(pd.DataFrame({"vol": [minP[2]], "ret": [minP[1]]}))
-                      .mark_point(size=180, color="#5b8cff", filled=True, stroke="#0b0f14", strokeWidth=2)
-                      .encode(x="vol:Q", y="ret:Q"))
-    if tanP is not None:
-        layers.append(alt.Chart(pd.DataFrame({"vol": [tanP[2]], "ret": [tanP[1]]}))
-                      .mark_point(size=200, color="#ffcc66", filled=True, stroke="#0b0f14", strokeWidth=2)
-                      .encode(x="vol:Q", y="ret:Q"))
-    st.altair_chart(alt.layer(*layers).properties(height=380).interactive(),
-                    use_container_width=True)
-    st.caption("🟢 efficient frontier · 🟡 max-Sharpe (tangency) · 🔵 min-variance · "
-               "gray = random long-only portfolios · white = individual assets · "
-               "dashed gold = capital market line")
+                          tooltip=["Ticker", alt.Tooltip("ret", format=".1f"), alt.Tooltip("vol", format=".1f")]))
+    layers.append(alt.Chart(stock_pts).mark_text(dy=-11, color="#b9c6d3", fontSize=11)
+                  .encode(x="vol:Q", y="ret:Q", text="Ticker:N"))
+    def marker(p, color, size):
+        return (alt.Chart(pd.DataFrame({"vol": [p[2]], "ret": [p[1]]}))
+                .mark_point(size=size, color=color, filled=True, stroke="#0b0f14", strokeWidth=2)
+                .encode(x="vol:Q", y="ret:Q"))
+    if minP is not None: layers.append(marker(minP, "#5b8cff", 180))
+    if tanP is not None: layers.append(marker(tanP, "#ffcc66", 200))
+    layers.append(alt.Chart(pd.DataFrame({"vol": [cur_vol], "ret": [cur_ret]}))
+                  .mark_point(size=220, shape="diamond", color="#f472b6", filled=True,
+                              stroke="#0b0f14", strokeWidth=2).encode(x="vol:Q", y="ret:Q"))
+    st.altair_chart(alt.layer(*layers).properties(height=420).interactive(), use_container_width=True)
+    st.caption("🟢 efficient frontier · 🟡 max-Sharpe · 🔵 min-variance · 🔷 your portfolio (pink diamond) · "
+               "⚪ individual stocks · dashed gold = capital market line")
+
+with w_col:
+    if sel is None:
+        st.error("Covariance matrix is singular — try a longer history window or fewer overlapping stocks.")
+    else:
+        w_opt, r_opt, v_opt = sel
+        k1, k2 = st.columns(2)
+        k1.metric("Expected return", f"{r_opt:.2f}%", f"{r_opt-cur_ret:+.2f} vs current")
+        k2.metric("Volatility", f"{v_opt:.2f}%", f"{v_opt-cur_vol:+.2f} vs current", delta_color="inverse")
+        st.metric("Sharpe ratio", f"{(r_opt-rf)/v_opt:.2f}",
+                  f"{(r_opt-rf)/v_opt-(cur_ret-rf)/cur_vol:+.2f} vs current" if cur_vol else None)
+
+        comp = pd.concat([
+            pd.DataFrame({"Ticker": valid, "Weight": w_cur * 100, "Kind": "Current"}),
+            pd.DataFrame({"Ticker": valid, "Weight": w_opt * 100, "Kind": "Optimal"}),
+        ])
+        bars = (alt.Chart(comp).mark_bar()
+                .encode(y=alt.Y("Ticker:N", title=None, sort="-x"),
+                        x=alt.X("Weight:Q", title="Weight %"),
+                        yOffset="Kind:N",
+                        color=alt.Color("Kind:N", scale=alt.Scale(domain=["Current", "Optimal"],
+                                        range=["#64748b", "#43e0c0"]), legend=alt.Legend(orient="top", title=None)),
+                        tooltip=["Ticker", "Kind", alt.Tooltip("Weight", format=".1f")]))
+        st.altair_chart(bars.properties(height=max(200, 46 * len(valid))), use_container_width=True)
+
+# ----------------------------- suggested trades -----------------------------
+if sel is not None and total > 0:
+    w_opt = sel[0]
+    target_val = w_opt * total
+    delta_val = target_val - value
+    delta_sh = delta_val / last
+    trades = pd.DataFrame({
+        "Ticker": valid,
+        "Action": np.where(delta_sh > 0.01, "BUY", np.where(delta_sh < -0.01, "SELL", "hold")),
+        "Shares Δ": delta_sh, "$ Δ": delta_val,
+        "Current %": w_cur * 100, "Target %": w_opt * 100,
+    })
+    with st.expander("💸 Suggested trades to reach the optimal portfolio"):
+        st.caption("Rebalancing at current prices. Negative weights mean a short position.")
+        st.dataframe(trades.sort_values("$ Δ"), hide_index=True, use_container_width=True, column_config={
+            "Shares Δ": st.column_config.NumberColumn(format="%+.2f"),
+            "$ Δ": st.column_config.NumberColumn(format="$%+,.0f"),
+            "Current %": st.column_config.NumberColumn(format="%.1f"),
+            "Target %": st.column_config.NumberColumn(format="%.1f"),
+        })
+
+st.caption("⚠️ Educational tool. Expected returns from historical data are noisy; the "
+           "optimizer allows short positions (negative weights). Not investment advice.")

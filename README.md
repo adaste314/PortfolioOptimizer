@@ -1,50 +1,57 @@
 # Portfolio Optimizer 📈
 
-Markowitz **mean-variance optimization** in the browser. Enter a set of assets with their
-expected returns, volatilities, and correlations, and the tool computes:
+Markowitz **mean-variance optimization** with two front-ends:
 
-- the **efficient frontier** (best return for each level of risk),
-- the **max-Sharpe (tangency) portfolio** — the best risk-adjusted mix given a risk-free rate,
-- the **minimum-variance portfolio** — the lowest-risk mix,
-- a **target-return portfolio** you can dial in,
-- a **Monte Carlo cloud** of 1,500 random long-only portfolios for context,
-- the **capital market line** from the risk-free rate through the tangency portfolio,
-- and the **optimal asset weights** for whichever portfolio you select.
+- **Streamlit app (`app.py`)** — a *real, stock-by-stock* portfolio tool. Enter your actual
+  holdings (ticker + shares), and it pulls live price history from Yahoo Finance and
+  computes every input from the data.
+- **Browser app (`index.html`)** — a zero-install *what-if sandbox* where you type abstract
+  asset assumptions (return, volatility, correlations) by hand. Good for quick scenarios
+  without any data pull.
 
-## Run it — two ways
+Both compute the same things: the **efficient frontier**, the **max-Sharpe (tangency)
+portfolio**, the **minimum-variance portfolio**, a dial-in **target-return portfolio**,
+the **capital market line**, and the **optimal weights**.
 
-**1. Browser (zero install).** No build step, no dependencies — just open the file:
+## Run it
 
-```bash
-open index.html        # or double-click index.html in Finder
-```
-
-**2. Streamlit (Python).** Same math (numpy), rebuilt with editable tables, sliders, and
-Altair charts:
-
+**Streamlit (recommended — real stock data):**
 ```bash
 pip install -r requirements.txt
 streamlit run app.py
 ```
 
-## How it works
-Classic closed-form Markowitz optimization with matrix algebra (Gauss-Jordan inversion,
-all in vanilla JS):
+**Browser (zero install — manual assumptions):**
+```bash
+open index.html        # or double-click index.html in Finder
+```
 
-- **Covariance** Σᵢⱼ = σᵢ · σⱼ · ρᵢⱼ
+## Using the Streamlit app
+1. In the sidebar, enter your holdings one row per stock — **ticker** (AAPL, MSFT, NVDA…)
+   and **shares** (fractional OK). Add/remove rows freely.
+2. Pick a **history window** (6mo–5y) and click **Analyze portfolio**.
+3. It fetches prices and shows:
+   - your **current portfolio** — total value, expected return, volatility, Sharpe, and a
+     per-stock table (price, value, weight, annualized return, annualized vol);
+   - a **risk/return chart** — the efficient frontier, max-Sharpe and min-variance points,
+     each stock, the capital market line, and **your portfolio** as a pink diamond;
+   - the **optimal weights** vs your current weights, side by side;
+   - **suggested trades** (shares and dollars) to rebalance toward the optimal mix.
+4. Dial the **risk-free rate**, switch between **Max Sharpe / Min Variance / Target Return**,
+   or flip expected returns from **historical** to **your own forecast** (an editable table)
+   — historical mean returns are noisy, so forward views often make more sense.
+
+## How the math works
+Everything is derived from daily returns of real prices:
+
+- **Expected return** μ = mean daily return × 252 (annualized), or your own forecast.
+- **Covariance** Σ = sample covariance of daily returns × 252 (annualized); volatility is
+  √diag(Σ). No hand-entered correlations — they come straight from the data.
 - **Efficient frontier** — for each target return, minimize wᵀΣw subject to wᵀ1 = 1 and
   wᵀμ = target, solved via the Lagrangian (A, B, C, D constants). Allows long/short.
 - **Tangency portfolio** — w ∝ Σ⁻¹(μ − r_f), normalized. Maximizes the Sharpe ratio.
 - **Minimum-variance** — w = Σ⁻¹1 / (1ᵀΣ⁻¹1).
 - **Sharpe ratio** = (return − risk-free) / volatility.
 
-## Using it
-- Edit any asset's name, expected return, or volatility inline.
-- Open **Correlation matrix** to set how assets co-move (−1 to 1).
-- **Add asset** / remove with the × button (minimum two assets).
-- Drag the **risk-free rate** to move the tangency point and capital market line.
-- Switch between **Max Sharpe / Min Variance / Target Return** to see each optimal mix.
-
-> Note: the analytic frontier permits short positions (negative weights show in red).
-> The random cloud is long-only, so it sits inside/below the frontier — exactly as theory
-> predicts.
+> ⚠️ Educational tool, not investment advice. Historical returns are poor predictors of
+> future returns, and the optimizer permits short positions (negative weights).
